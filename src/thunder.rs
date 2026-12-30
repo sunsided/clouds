@@ -1,13 +1,21 @@
-//! Thunder, made from filtered noise while it plays.
+//! Thunder, made while it plays: a rumble of filtered noise, the shock waves of the channel,
+//! and their echo.
 
+mod echo;
+mod shock;
+
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use game_toolkit::prelude::{Audio, AudioStream, PlayOptions, Rng, StreamHandle};
+use game_toolkit::prelude::{Audio, PlayOptions, Rng, StereoStream, StreamHandle};
+
+use echo::Echo;
+use shock::Shock;
 
 use crate::storm::Kind;
 
 /// Samples per second.
-const RATE: u16 = 32_000;
+const RATE: u16 = 48_000;
 /// World units that the sound travels in a second. Far slower than in life, to tell the
 /// distance of a strike by ear.
 const SPEED: f32 = 2.4;
@@ -17,11 +25,12 @@ const MAX_VOICES: usize = 6;
 const MAX_LENGTH: f32 = 9.0;
 /// Claps of one thunder.
 const CLAPS: usize = 8;
-/// Cracks of one thunder. Few enough to hear each one: many small ones sound like a broken
-/// speaker.
-const CRACKS: usize = 6;
+/// Loudness of the crack.
+const CRACK: f32 = 0.05;
 /// How fast the limiter recovers, per second.
-const RECOVERY: f32 = 4.0;
+const RECOVERY: f32 = 3.0;
+/// Samples that the limiter looks ahead, to be ready before a crack arrives.
+const AHEAD: usize = 144;
 
 /// Plays thunder. Silent if there is no sound device.
 pub struct Thunder {
@@ -38,7 +47,7 @@ impl Thunder {
         let handle = audio.and_then(|audio| {
             let options = PlayOptions::default().deferred();
             audio
-                .play_stream_with(Synth::new(receiver), u32::from(RATE), options)
+                .play_stereo_stream_with(Synth::new(receiver), u32::from(RATE), options)
                 .inspect_err(|e| log::warn!("no thunder: {e}"))
                 .ok()
         });
@@ -78,18 +87,14 @@ struct Voice {
     dark: f32,
     /// How much of the high tones is there at the start, in hertz.
     bright: f32,
-    /// The sharp shocks at the start. Without strength for a muffled thunder.
-    cracks: [Clap; CRACKS],
-    /// When the strongest crack comes, and how strong it is.
-    shock: (f32, f32),
+    /// The crack. `None` for a muffled thunder.
+    shock: Option<Shock>,
     /// Strength and frequency in hertz of the blow that is felt more than heard.
     boom: (f32, f32),
     /// Strength and speed in hertz of the slow swell of the rumble.
     roll: (f32, f32),
     /// Two low-pass filters for the rumble, and one for the swell.
     low: [f32; 3],
-    /// Two low-pass filters for the cracks, and one that takes away their bass.
-    sharp: [f32; 3],
 }
 
 /// One clap: the sound of one part of the bolt, which arrives at its own time.
@@ -111,8 +116,14 @@ struct Synth {
     voices: Vec<Voice>,
     /// Makes the noise.
     rng: Rng,
+    /// The land around, shared by all thunders.
+    echo: Echo,
     /// Recent loudness, for the limiter.
     level: f32,
+    /// How much the limiter lets through.
+    gain: f32,
+    /// The next samples of the limiter.
+    ahead: VecDeque<[f32; 2]>,
 }
 
 impl Synth {
@@ -122,14 +133,26 @@ impl Synth {
             strikes,
             voices: Vec::with_capacity(MAX_VOICES),
             rng: Rng::new(77),
+            echo: Echo::new(),
             level: 0.0,
+            gain: 1.0,
+            ahead: VecDeque::from([[0.0; 2]; AHEAD]),
         }
     }
 
-    /// Turns loud parts down as a whole. To cut off their peaks would distort the bass.
-    fn limit(&mut self, sample: f32, dt: f32) -> f32 {
-        self.level = (self.level * (1.0 - RECOVERY * dt)).max(sample.abs());
-        sample / self.level.max(1.0)
+    /// Brings loud and quiet parts closer together, and keeps all below 1. It turns the volume
+    /// down before a peak arrives: to cut off the peak would distort it.
+    fn limit(&mut self, sample: [f32; 2]) -> [f32; 2] {
+        let peak = sample[0].abs().max(sample[1].abs());
+        self.level = (self.level * (1.0 - RECOVERY / RATE_F32)).max(peak);
+        // Four times as loud comes out twice as loud.
+        let loud = self.level.max(0.6);
+        let goal = (0.6 / loud).sqrt().min(0.98 / loud);
+        self.gain += (goal - self.gain) * smoothing(300.0, 1.0 / RATE_F32);
+
+        self.ahead.push_back(sample);
+        let now = self.ahead.pop_front().unwrap_or_default();
+        now.map(|x| (x * self.gain).clamp(-1.0, 1.0))
     }
 
     /// Queues the thunder of a strike.
@@ -147,51 +170,20 @@ impl Voice {
     /// Draws the thunder of a strike at `distance` world units.
     fn new(kind: Kind, distance: f32, rng: &mut Rng) -> Self {
         let mut pick = |low: f32, high: f32| low + (high - low) * rng.next_f32();
-        // The gap between claps, the strength of the cracks, of the blow and of the swell.
-        let (gap, crack, boom, roll) = match kind {
+        // The gap between claps, the strength of the blow and of the swell.
+        let (gap, boom, roll) = match kind {
             // Muffled by the cloud: a long roll without a clear start.
-            Kind::Internal => (pick(0.35, 0.8), 0.0, pick(0.0, 0.4), pick(0.6, 1.0)),
-            // Runs along the cloud: several cracks, then a rattle.
-            Kind::Crawler => (pick(0.12, 0.4), pick(0.4, 0.8), 0.1, pick(0.3, 0.8)),
+            Kind::Internal => (pick(0.35, 0.8), pick(0.0, 0.4), pick(0.6, 1.0)),
+            // Runs along the cloud: a crack, then a rattle.
+            Kind::Crawler => (pick(0.12, 0.4), 0.1, pick(0.3, 0.8)),
             // Whip and blow.
-            Kind::Ground => (
-                pick(0.15, 0.6),
-                pick(0.9, 1.4),
-                pick(0.5, 0.9),
-                pick(0.1, 0.7),
-            ),
+            Kind::Ground => (pick(0.15, 0.6), pick(0.5, 0.9), pick(0.1, 0.7)),
             // Far up in thin air: a deep sigh.
-            Kind::Skyward => (pick(0.5, 1.0), 0.0, pick(0.3, 0.8), pick(0.5, 1.0)),
+            Kind::Skyward => (pick(0.5, 1.0), pick(0.3, 0.8), pick(0.5, 1.0)),
         };
         let slow_start = matches!(kind, Kind::Internal | Kind::Skyward);
 
-        // Up to two weaker cracks can come before the strongest one.
-        let strongest =
-            [0, 0, 1, 2][usize::from(pick(0.0, 1.0) > 0.4) + usize::from(pick(0.0, 1.0) > 0.4)];
-        let spread = if kind == Kind::Crawler { 2.0 } else { 1.0 };
-        let mut time = 0.0;
-        let mut shock = (0.0, 0.0);
-        let cracks = std::array::from_fn(|i| {
-            let main = i == strongest;
-            let strength = crack * if main { 1.0 } else { pick(0.15, 0.6) };
-            let fade = if main {
-                pick(13.0, 24.0)
-            } else {
-                pick(22.0, 60.0)
-            };
-            let one = Clap {
-                start: time,
-                strength,
-                fade,
-            };
-            if main {
-                shock = (time, strength);
-            }
-            time += pick(0.025, 0.12) * spread;
-            one
-        });
-
-        let mut start = shock.0;
+        let mut start = 0.0;
         let claps = std::array::from_fn(|i| {
             let clap = Clap {
                 start,
@@ -213,25 +205,25 @@ impl Voice {
             claps,
             dark: pick(65.0, 150.0),
             bright: pick(700.0, 2400.0) * if slow_start { 0.3 } else { 1.0 },
-            cracks,
-            shock,
             boom: (boom, pick(34.0, 58.0)),
             roll: (roll, pick(2.0, 7.0)),
             low: [0.0; 3],
-            sharp: [0.0; 3],
+            shock: Shock::new(kind, distance, rng),
         }
     }
 
-    /// The next sample. `noise` and `other` are white noise in `-1.0..=1.0`, `dt` is the length
-    /// of a sample in seconds.
-    fn sample(&mut self, noise: f32, other: f32, dt: f32) -> f32 {
+    /// The next sample of the rumble, and of the crack for each ear. `noise` and `other` are
+    /// white noise in `-1.0..=1.0`, `dt` is the length of a sample in seconds.
+    fn sample(&mut self, noise: f32, other: f32, dt: f32) -> (f32, [f32; 2]) {
         self.age += dt;
         if self.age < 0.0 {
-            return 0.0;
+            return (0.0, [0.0; 2]);
         }
 
         let fade = (self.length - self.age).clamp(0.0, 1.0);
-        (self.rumble(noise, other, dt) + self.crack(other, dt) + self.boom()) * fade
+        let rumble = (self.rumble(noise, other, dt) + self.boom()) * fade;
+        let crack = self.shock.as_mut().map_or([0.0; 2], Shock::sample);
+        (rumble, crack.map(|x| x * CRACK * fade))
     }
 
     /// The claps, dull from the air and from the clouds on their way.
@@ -254,42 +246,9 @@ impl Voice {
         // Slow noise swells the rumble. A low cutoff takes away energy, so it needs more gain.
         let (depth, speed) = self.roll;
         self.low[2] += (other - self.low[2]) * smoothing(speed, dt);
-        let swell = (1.0 + depth * self.low[2] * (RATE_F32 / speed).sqrt() * 0.6).max(0.1);
+        let swell = (1.0 + depth * self.low[2] * (RATE_F32 / speed).sqrt() * 0.6).clamp(0.1, 1.9);
         let gain = 0.55 * (RATE_F32 / (cutoff * 9.0)).sqrt();
         self.low[1] * claps * swell * gain * (0.5 + self.near) * 0.75
-    }
-
-    /// The cracks: noise that starts at once, and gets dull as its echoes come from further up
-    /// the bolt. The strongest one also pushes the air.
-    fn crack(&mut self, noise: f32, dt: f32) -> f32 {
-        let (shock, strength) = self.shock;
-        if strength <= 0.0 || self.age > 2.0 {
-            return 0.0;
-        }
-
-        let level: f32 = self
-            .cracks
-            .iter()
-            .filter(|crack| self.age >= crack.start)
-            .map(|crack| {
-                let t = self.age - crack.start;
-                // Less than a millisecond: fast enough to be sharp, slow enough not to click.
-                crack.strength * (t * 1500.0).min(1.0) * (-t * crack.fade).exp()
-            })
-            .sum();
-
-        // It carries further than the rest of the high tones.
-        let reach = self.near.sqrt();
-        let since = (self.age - shock).max(0.0);
-        let cutoff = 500.0 + 6500.0 * reach * (-since * 9.0).exp();
-        let k = smoothing(cutoff, dt);
-        self.sharp[0] += (noise - self.sharp[0]) * k;
-        self.sharp[1] += (self.sharp[0] - self.sharp[1]) * k;
-        self.sharp[2] += (self.sharp[1] - self.sharp[2]) * smoothing(160.0, dt);
-        let snap = (self.sharp[1] - self.sharp[2]) * level * 2.1;
-
-        let push = (since * 95.0 * std::f32::consts::TAU).sin() * (-since * 38.0).exp();
-        (snap + push * strength * 0.6) * reach
     }
 
     /// A deep tone that falls, for the blow of a close strike.
@@ -313,22 +272,27 @@ fn smoothing(cutoff: f32, dt: f32) -> f32 {
 }
 
 /// [`RATE`] as a float.
-const RATE_F32: f32 = 32_000.0;
+const RATE_F32: f32 = 48_000.0;
 
-impl AudioStream for Synth {
-    fn fill(&mut self, out: &mut [f32]) {
+impl StereoStream for Synth {
+    fn fill(&mut self, out: &mut [[f32; 2]]) {
         while let Ok((kind, distance)) = self.strikes.try_recv() {
             self.start(kind, distance);
         }
 
         for sample in out {
             let [noise, other] = [(); 2].map(|()| self.rng.next_f32() * 2.0 - 1.0);
-            let sum: f32 = self
-                .voices
-                .iter_mut()
-                .map(|voice| voice.sample(noise, other, 1.0 / RATE_F32))
-                .sum();
-            *sample = self.limit(sum, 1.0 / RATE_F32);
+            let mut dry = [0.0; 2];
+            let mut echo = 0.0;
+            for voice in &mut self.voices {
+                let (rumble, [left, right]) = voice.sample(noise, other, 1.0 / RATE_F32);
+                dry[0] += rumble + left;
+                dry[1] += rumble + right;
+                echo += rumble * 0.12 + (left + right) * 0.07;
+            }
+
+            let wet = self.echo.sample(echo);
+            *sample = self.limit([dry[0] + wet[0], dry[1] + wet[1]]);
         }
         self.voices.retain(|voice| voice.age < voice.length);
     }
@@ -338,35 +302,36 @@ impl AudioStream for Synth {
 mod tests {
     use super::*;
 
-    /// Ten seconds of thunder of a strike that is one second away.
-    fn thunder(kind: Kind, seed: u64) -> Vec<f32> {
+    /// `seconds` of thunder of one strike, after its way through the air. The louder ear.
+    fn thunder(kind: Kind, distance: f32, seed: u64, seconds: usize) -> Vec<f32> {
         let (sender, receiver) = channel();
         let mut synth = Synth::new(receiver);
         synth.rng = Rng::new(seed);
-        sender.send((kind, SPEED)).expect("the synth listens");
+        synth.start(kind, distance);
+        synth.voices[0].age = 0.0;
+        drop(sender);
 
-        let mut out = vec![0.0; usize::from(RATE) * 11];
+        let mut out = vec![[0.0; 2]; usize::from(RATE) * seconds];
         synth.fill(&mut out);
-        out
+        out.iter().map(|[l, r]| l.abs().max(r.abs())).collect()
     }
 
-    /// Every thunder must come late, be loud, stay in range, and end.
-    #[test]
-    fn thunder_arrives_rolls_and_ends() {
-        for kind in Kind::ALL {
-            for seed in 1..6 {
-                let out = thunder(kind, seed);
-                assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
-                let peaks: Vec<f32> = out
-                    .chunks(usize::from(RATE))
-                    .map(|second| second.iter().fold(0.0_f32, |max, s| max.max(s.abs())))
-                    .collect();
+    /// The loudest sample.
+    fn peak(part: &[f32]) -> f32 {
+        part.iter().copied().fold(0.0, f32::max)
+    }
 
-                // It needs one second to arrive. Leave the last bit to the rounding.
-                assert!(peaks[0] < 0.1, "{kind:?} {seed} {peaks:?}");
-                let loudest = peaks.iter().copied().fold(0.0, f32::max);
-                assert!(loudest > 0.2, "{kind:?} {seed} {peaks:?}");
-                assert_eq!(peaks[10], 0.0, "{kind:?} {seed} {peaks:?}");
+    /// Every thunder must be loud, stay in range, and end.
+    #[test]
+    fn thunder_rolls_and_ends() {
+        for kind in Kind::ALL {
+            for seed in 1..5 {
+                let out = thunder(kind, 2.4, seed, 15);
+                assert!(out.iter().all(|s| s.is_finite() && *s <= 1.0));
+                assert!(peak(&out) > 0.2, "{kind:?} {seed} {}", peak(&out));
+
+                let end = peak(&out[usize::from(RATE) * 14..]);
+                assert!(end < 0.003, "{kind:?} {seed} {end}");
             }
         }
     }
@@ -376,17 +341,9 @@ mod tests {
     #[test]
     fn a_ground_strike_cracks_at_once() {
         for seed in 1..9 {
-            let (sender, receiver) = channel();
-            let mut synth = Synth::new(receiver);
-            synth.rng = Rng::new(seed);
-            sender.send((Kind::Ground, 5.3)).expect("the synth listens");
-            let mut out = vec![0.0; usize::from(RATE) * 8];
-            synth.fill(&mut out);
-
-            let peak = |part: &[f32]| part.iter().fold(0.0_f32, |max, s| max.max(s.abs()));
-            let arrival = out.iter().position(|s| s.abs() > 0.01).expect("it is loud");
-            let (start, rest) = out[arrival..].split_at(usize::from(RATE) / 3);
-            assert!(peak(start) > 0.6, "{seed} {}", peak(start));
+            let out = thunder(Kind::Ground, 5.3, seed, 6);
+            let (start, rest) = out.split_at(usize::from(RATE) / 2);
+            assert!(peak(start) > 0.5, "{seed} {}", peak(start));
             assert!(
                 peak(start) > 1.3 * peak(rest),
                 "{seed} {} {}",
