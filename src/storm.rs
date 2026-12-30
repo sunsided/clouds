@@ -1,5 +1,7 @@
 //! Lightning: when it strikes, the path it takes, and how bright it is at each moment.
 
+use std::f32::consts::TAU;
+
 use game_toolkit::prelude::Rng;
 
 use crate::cloud::{BASE_Y, Sphere};
@@ -335,6 +337,8 @@ struct Channel {
     detail: u8,
     /// Half width at the start, in world units.
     width: f32,
+    /// Half width at the end, compared with the start.
+    end: f32,
     /// When the leader gets to the start, `0.0..=1.0`.
     start: f32,
     /// Number of branches.
@@ -363,6 +367,7 @@ fn ground(spheres: &[Sphere], rng: &mut Rng) -> Bolt {
         to,
         detail: 7,
         width: between(rng, 0.008, 0.012),
+        end: 0.6,
         start: 0.0,
         branches: 7,
         reach: 0.42,
@@ -396,6 +401,7 @@ fn skyward(spheres: &[Sphere], rng: &mut Rng) -> Bolt {
         to,
         detail: 6,
         width: 0.011,
+        end: 0.6,
         start: 0.0,
         branches: 12,
         reach: 0.6,
@@ -406,39 +412,81 @@ fn skyward(spheres: &[Sphere], rng: &mut Rng) -> Bolt {
     (bolt, top, 1.0)
 }
 
-/// Bolts that jump from bulge to bulge on one side of the cloud.
+/// Bolts that break out of a glowing core in the cloud, creep over its outside, and run dry.
+///
+/// They all begin at the light: a bolt that begins on the outside looks painted on.
 fn crawler(spheres: &[Sphere], rng: &mut Rng) -> Bolt {
-    const HOPS: usize = 5;
     // More often towards the front, where the camera starts.
     let angle = between(rng, -1.0, 1.0);
     let side = [angle.sin(), 0.0, angle.cos()];
-
-    let mut stops: Vec<[f32; 3]> = (0..HOPS)
-        .map(|_| {
-            let start = pick(spheres, 1.0, rng).center;
-            let way = surface(spheres, start, side) + 0.06;
-            std::array::from_fn(|i| start[i] + side[i] * way)
-        })
-        .collect();
-    stops.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let core = outside(spheres, pick(spheres, 1.0, rng).center, side, 0.55);
 
     let mut bolt = Vec::new();
-    for (i, pair) in (0_u8..).zip(stops.windows(2)) {
-        let hop = Channel {
-            from: pair[0],
-            to: pair[1],
+    let arms = rng.range_u32(2..4);
+    let mut turn = between(rng, 0.0, TAU);
+    for _ in 0..arms {
+        let near = creep(spheres, core, side, turn, between(rng, 0.3, 0.6));
+        turn += between(rng, -0.6, 0.6);
+        let far = creep(spheres, near, side, turn, between(rng, 0.4, 0.9));
+        turn += TAU / 3.0;
+
+        let mut hop = Channel {
+            from: core,
+            to: near,
             detail: 5,
-            width: 0.008,
-            start: f32::from(i) * 0.2,
-            branches: 3,
-            reach: 0.7,
+            width: 0.009,
+            end: 0.7,
+            start: 0.0,
+            branches: 2,
+            reach: 0.5,
             order: 1,
             trunk: true,
         };
         grow(&mut bolt, hop, rng, &|_| VIOLET);
+
+        hop.from = near;
+        hop.to = far;
+        hop.width *= hop.end;
+        hop.end = 0.1;
+        hop.start = LEADER_WAY;
+        hop.branches = 4;
+        grow(&mut bolt, hop, rng, &|_| VIOLET);
     }
 
-    (bolt, stops[HOPS / 2], 0.25)
+    (bolt, core, 1.5)
+}
+
+/// The point `way` further over the cloud from `from`, in the direction `turn` as seen from
+/// `side`. Turns shorter where the cloud ends.
+fn creep(spheres: &[Sphere], from: [f32; 3], side: [f32; 3], turn: f32, way: f32) -> [f32; 3] {
+    let (up, across) = turn.sin_cos();
+    let mut way = way;
+
+    for _ in 0..4 {
+        let to = [
+            from[0] + side[2] * across * way,
+            (from[1] + up * way * 0.7).max(BASE_Y + 0.12),
+            from[2] - side[0] * across * way,
+        ];
+        let to = outside(spheres, to, side, 1.0);
+        // Without cloud in front of the middle, `to` stays in the middle.
+        if to[0] * side[0] + to[2] * side[2] > 0.1 {
+            return to;
+        }
+        way *= 0.6;
+    }
+
+    from
+}
+
+/// Moves `point` along `side`: to the middle of the cloud for a `depth` of 0, to just outside
+/// of its surface for 1.
+fn outside(spheres: &[Sphere], point: [f32; 3], side: [f32; 3], depth: f32) -> [f32; 3] {
+    let front = point[0] * side[0] + point[2] * side[2];
+    let middle: [f32; 3] = std::array::from_fn(|i| point[i] - side[i] * front);
+    let way = surface(spheres, middle, side);
+    let way = if way > 0.0 { (way + 0.03) * depth } else { 0.0 };
+    std::array::from_fn(|i| middle[i] + side[i] * way)
 }
 
 /// Adds a channel with its branches to `bolt`. `tint` is the colour at a point.
@@ -471,6 +519,8 @@ fn grow(
             to,
             detail: channel.detail.saturating_sub(2).clamp(2, 5),
             width: channel.width * between(rng, 0.3, 0.6),
+            // It fades to a hair.
+            end: 0.1,
             start: (channel.start + along * LEADER_WAY).min(1.0),
             branches: if channel.order > 0 { 2 } else { 0 },
             reach: 0.6,
@@ -490,9 +540,7 @@ fn add_path(
     tint: &impl Fn([f32; 3]) -> [f32; 3],
 ) {
     let step = 1.0 / f32::from(u16::try_from(points.len()).unwrap_or(u16::MAX));
-    // A main channel stays strong, a branch fades to a hair.
-    let taper = if channel.trunk { 0.4 } else { 0.9 };
-    let width = |along: f32| channel.width * (1.0 - taper * along);
+    let width = |along: f32| channel.width * (1.0 + (channel.end - 1.0) * along);
     let mut along = 0.0;
     // Every channel has its own kinks.
     let mut way = between(rng, 0.0, 20.0);
