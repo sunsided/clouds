@@ -17,7 +17,7 @@ game-toolkit = { version = "0.21.5", default-features = false, features = ["audi
 env_logger = "0.11"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["MediaQueryList", "Window"] }
+web-sys = { version = "0.3", features = ["MediaQueryList", "Performance", "Window"] }
 
 [lints.rust]
 unsafe_code = "forbid"

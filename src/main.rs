@@ -33,6 +33,9 @@ struct Clouds {
     thunder: Thunder,
     /// Distance between two fingers in the last frame, in pixels.
     pinch: Option<f32>,
+    /// The photo of the last frame, to see whether it was saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    photo: Option<std::path::PathBuf>,
     /// The picture that the command line asked for.
     #[cfg(not(target_arch = "wasm32"))]
     shot: Option<shot::Shot>,
@@ -56,6 +59,8 @@ impl Game for Clouds {
             thunder: Thunder::new(ctx.audio.as_mut()),
             pinch: None,
             #[cfg(not(target_arch = "wasm32"))]
+            photo: None,
+            #[cfg(not(target_arch = "wasm32"))]
             shot,
         })
     }
@@ -73,6 +78,8 @@ impl Game for Clouds {
             self.thunder.strike(kind, distance);
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        self.check_photo();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(shot) = &mut self.shot {
             shot.update(ctx);
@@ -177,7 +184,23 @@ impl Clouds {
     fn photo(&mut self, ctx: &mut Context) {
         let path = shot::free_path();
         ctx.gfx.request_screenshot(&path);
-        self.app.say(format!("Saved {}", path.display()));
+        self.photo = Some(path);
+    }
+
+    /// Says whether the photo of the last frame is there: the toolkit only logs an error.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn check_photo(&mut self) {
+        use egui_phosphor::regular as icon;
+        let Some(path) = self.photo.take() else {
+            return;
+        };
+
+        let (symbol, result) = if path.exists() {
+            (icon::CHECK_CIRCLE, "Saved")
+        } else {
+            (icon::WARNING, "Could not save")
+        };
+        self.app.say(symbol, format!("{result} {}", path.display()));
     }
 
     /// The browser cannot save pictures: the user interface does not offer it.
@@ -229,6 +252,22 @@ fn reduced_motion() -> bool {
     false
 }
 
+/// A number that differs at each start, for the dice.
+#[cfg(target_arch = "wasm32")]
+fn seed() -> u64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map_or(0, |clock| (clock.time_origin() + clock.now()).to_bits())
+}
+
+/// A number that differs at each start, for the dice.
+#[cfg(not(target_arch = "wasm32"))]
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs_f64().to_bits())
+}
+
 /// Enters or leaves fullscreen.
 fn toggle_fullscreen(ctx: &Context) {
     let next = match ctx.window.fullscreen() {
@@ -244,6 +283,7 @@ fn main() -> Result<()> {
 
     let config = AppConfig::new("Clouds")
         .with_size(1280, 800)
+        .with_random_seed(seed())
         .with_touch_emulates_mouse(true)
         .with_asset_root(".")
         .with_canvas_id("clouds")

@@ -215,7 +215,7 @@ fn bottom_bar(ctx: &Context, app: &mut App, rng: &mut Rng, narrow: bool) {
             }
             let windy = app.wind_speed > 0.0;
             if icon_button(ui, icon::WIND, "Wind", windy).clicked() {
-                app.wind_speed = if windy { 0.0 } else { 0.02 };
+                app.toggle_wind();
             }
             if icon_button(ui, icon::LIGHTNING, "Strike (L)", app.lightning > 0.0).clicked() {
                 app.strike();
@@ -279,14 +279,14 @@ fn panel(ctx: &Context, app: &mut App, narrow: bool, can_close: bool) {
 
 /// A short message above the bar.
 fn toast(ctx: &Context, app: &App) {
-    let Some(text) = app.toast() else {
+    let Some((symbol, text)) = app.toast() else {
         return;
     };
 
     area("toast", Align2::CENTER_BOTTOM, vec2(0.0, -EDGE - 76.0)).show(ctx, |ui| {
         theme::card().show(ui, |ui| {
             ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.label(RichText::new(icon::CHECK_CIRCLE).color(theme::ACCENT));
+                ui.label(RichText::new(symbol).color(theme::ACCENT));
                 ui.label(text);
             });
         });

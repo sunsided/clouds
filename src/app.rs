@@ -11,6 +11,8 @@ use crate::storm::{Kind, Segment, Storm, Struck, distance};
 const MORPH_SECONDS: f32 = 1.1;
 /// Seconds after which a changed light has arrived.
 const LIGHT_SECONDS: f32 = 1.5;
+/// Speed of the wind at the start, in world units per second.
+const WIND_SPEED: f32 = 0.02;
 /// Seconds over which the app measures whether the GPU keeps up.
 const TRIAL_SECONDS: f32 = 2.0;
 /// Longest mean time for a frame, in seconds. If frames take longer, the quality goes down.
@@ -127,6 +129,8 @@ pub struct App {
     pub playing: bool,
     /// Speed of the wind in world units per second.
     pub wind_speed: f32,
+    /// The wind that [`Self::toggle_wind`] brings back.
+    last_wind_speed: f32,
     /// Index into [`STAGES`]. Change it with [`Self::show_stage`].
     pub stage: usize,
     /// Whether the stages play one after the other.
@@ -157,8 +161,8 @@ pub struct App {
     storm: Storm,
     /// The bolts on the screen.
     bolts: Vec<Segment>,
-    /// A short message and its age in seconds.
-    toast: Option<(String, f32)>,
+    /// The icon and the text of a short message, and its age in seconds.
+    toast: Option<(&'static str, String, f32)>,
     /// Seconds since the stage started.
     stage_age: f32,
     /// How far the wind has moved the noise.
@@ -201,7 +205,8 @@ impl App {
             control: Control::Orbit,
             camera,
             playing: true,
-            wind_speed: 0.02,
+            wind_speed: WIND_SPEED,
+            last_wind_speed: WIND_SPEED,
             stage: FINISHED,
             film: false,
             cut: 0.0,
@@ -246,9 +251,11 @@ impl App {
         self.stage().progress(self.stage_age)
     }
 
-    /// The message to show, if any.
-    pub fn toast(&self) -> Option<&str> {
-        self.toast.as_ref().map(|(text, _)| text.as_str())
+    /// The icon and the text of the message to show, if any.
+    pub fn toast(&self) -> Option<(&'static str, &str)> {
+        self.toast
+            .as_ref()
+            .map(|(icon, text, _)| (*icon, text.as_str()))
     }
 
     /// Chooses the quality. The speed test does not change it any more.
@@ -276,13 +283,23 @@ impl App {
         self.quality = lower.unwrap_or(self.quality);
     }
 
-    /// Shows a short message.
+    /// Stops the wind, or brings back its last speed.
+    pub fn toggle_wind(&mut self) {
+        if self.wind_speed > 0.0 {
+            self.last_wind_speed = self.wind_speed;
+            self.wind_speed = 0.0;
+        } else {
+            self.wind_speed = self.last_wind_speed;
+        }
+    }
+
+    /// Shows a short message with an icon.
     #[cfg_attr(
         target_arch = "wasm32",
         expect(dead_code, reason = "only photos use it")
     )]
-    pub fn say(&mut self, text: String) {
-        self.toast = Some((text, 0.0));
+    pub fn say(&mut self, icon: &'static str, text: String) {
+        self.toast = Some((icon, text, 0.0));
     }
 
     /// Chooses a cloud preset, and for a storm also its light. An index past the end changes nothing.
@@ -355,6 +372,10 @@ impl App {
         if self.lightning > 0.0 && self.consent == Consent::Unasked {
             self.consent = Consent::Asking { strike: false };
         }
+        if matches!(self.consent, Consent::Asking { .. }) {
+            // A hidden question would get no answer.
+            self.ui_visible = true;
+        }
 
         if self.stage != FINISHED {
             self.storm.clear();
@@ -417,8 +438,10 @@ impl App {
 
     /// Goes back to the first view of the cloud, with the settings of the presets.
     pub fn reset(&mut self) {
+        // A storm brings its own light, but the user may have chosen another one since.
+        let light = self.light_preset;
         self.choose_cloud(self.cloud_preset);
-        self.choose_light(self.light_preset);
+        self.choose_light(light);
         self.set_control(Control::Orbit);
         self.camera.reset();
         self.show_stage(FINISHED);
@@ -451,7 +474,7 @@ impl App {
         self.update_light(dt);
         self.update_storm(dt);
 
-        if let Some((_, age)) = &mut self.toast {
+        if let Some((_, _, age)) = &mut self.toast {
             *age += dt;
             if *age > TOAST_SECONDS {
                 self.toast = None;
@@ -589,6 +612,28 @@ mod tests {
         assert_ne!(app.thunder, []);
     }
 
+    /// With a hidden interface nobody could answer the question.
+    #[test]
+    fn the_warning_shows_a_hidden_interface() {
+        let mut app = App::new();
+        app.ui_visible = false;
+        app.strike();
+        app.update(0.01);
+        assert!(app.ui_visible);
+    }
+
+    /// A storm cloud chooses a light, but a reset must keep the one that the user chose later.
+    #[test]
+    fn a_reset_keeps_the_chosen_light() {
+        let mut app = App::new();
+        app.choose_cloud(cloud::PRESETS.len() - 1);
+        app.choose_light(3);
+        app.light.exposure = 2.0;
+        app.reset();
+        assert_eq!(app.light_preset, 3);
+        assert_eq!(app.light, light::PRESETS[3].light);
+    }
+
     /// A slow GPU gets less work, a fast one keeps its quality, and the user has the last word.
     #[test]
     fn the_quality_follows_the_speed() {
@@ -607,6 +652,17 @@ mod tests {
         app.set_quality(Quality::Best);
         run(&mut app, 0.2);
         assert_eq!(app.quality, Quality::Best);
+    }
+
+    /// The button must bring back the speed of the slider.
+    #[test]
+    fn the_wind_comes_back() {
+        let mut app = App::new();
+        app.wind_speed = 0.1;
+        app.toggle_wind();
+        assert_eq!(app.wind_speed, 0.0);
+        app.toggle_wind();
+        assert_eq!(app.wind_speed, 0.1);
     }
 
     /// A morph must arrive exactly, or the volumes would bake forever.
