@@ -51,3 +51,7 @@ settings, set **Pages → Source** to **GitHub Actions** once.
 The idea and the look follow Cloud Lab by Lovis Odin.
 The code here is written from scratch. The font is [Geist](assets/fonts/OFL.txt) (OFL 1.1), the
 icons are [Phosphor](https://phosphoricons.com) (MIT).
+
+## License
+
+Licensed under the [EUPL-1.2](LICENSE).

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "A procedural cloud generator: spheres, a distance field, noise and ray-marched light"
-license = "EUPL-1.2 OR MIT OR Apache-2.0"
+license = "EUPL-1.2"
 publish = false
 
 [dependencies]
