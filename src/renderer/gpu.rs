@@ -497,3 +497,21 @@ fn extent([width, height, depth_or_array_layers]: [u32; 3]) -> wgpu::Extent3d {
         depth_or_array_layers,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::naga;
+
+    /// The compiler does not see the shaders: a mistake would only show at the start of the app.
+    #[test]
+    fn the_shaders_are_valid() {
+        let module = naga::front::wgsl::parse_str(&source()).expect("the shaders must parse");
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .expect("the shaders must be valid");
+    }
+}

@@ -45,7 +45,7 @@ if the browser asks for reduced motion.
 
 ## GitHub Pages
 
-`.github/workflows/pages.yml` builds and deploys on every push to `main`. In the repository
+`.github/workflows/pages.yml` tests, builds and deploys on every push to `main`. In the repository
 settings, set **Pages → Source** to **GitHub Actions** once.
 
 ## Credits

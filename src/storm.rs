@@ -200,8 +200,8 @@ impl Storm {
 
     /// Moves all strikes to their brightest moment, for a picture.
     #[cfg_attr(
-        target_arch = "wasm32",
-        expect(dead_code, reason = "only shots use it")
+        all(target_arch = "wasm32", not(test)),
+        expect(dead_code, reason = "only shots and tests use it")
     )]
     pub fn hold_peak(&mut self) {
         for strike in &mut self.strikes {
