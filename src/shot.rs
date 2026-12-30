@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use game_toolkit::prelude::{Context, Result};
 
-use crate::app::{App, Consent, Panel};
+use crate::app::{App, Consent, Panel, Quality};
 use crate::storm::Kind;
 
 /// Frames before the picture is taken, enough for the picture to settle.
@@ -45,6 +45,8 @@ impl Shot {
         let number = |i: usize| numbers.get(i).copied();
 
         app.playing = false;
+        // A picture may take its time.
+        app.set_quality(Quality::Best);
         app.choose_cloud(number(0).unwrap_or(0));
         if let Some(light) = number(1) {
             app.choose_light(light);

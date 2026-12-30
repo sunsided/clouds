@@ -11,6 +11,10 @@ use crate::storm::{Kind, Segment, Storm, Struck, distance};
 const MORPH_SECONDS: f32 = 1.1;
 /// Seconds after which a changed light has arrived.
 const LIGHT_SECONDS: f32 = 1.5;
+/// Seconds over which the app measures whether the GPU keeps up.
+const TRIAL_SECONDS: f32 = 2.0;
+/// Longest mean time for a frame, in seconds. If frames take longer, the quality goes down.
+const SLOW_FRAME: f32 = 0.05;
 /// Seconds for which a message stays.
 const TOAST_SECONDS: f32 = 4.0;
 
@@ -56,6 +60,15 @@ impl Quality {
         (Self::Good, "Good"),
         (Self::Best, "Best"),
     ];
+
+    /// The next lower level, `None` for the lowest.
+    const fn lower(self) -> Option<Self> {
+        match self {
+            Self::Fast => None,
+            Self::Good => Some(Self::Fast),
+            Self::Best => Some(Self::Good),
+        }
+    }
 
     /// Rendered pixels per window pixel, and the length of a step in world units.
     fn scale_and_step(self) -> (f32, f32) {
@@ -124,8 +137,10 @@ pub struct App {
     pub panel: Option<Panel>,
     /// Whether the user interface shows.
     pub ui_visible: bool,
-    /// Work for the GPU.
+    /// Work for the GPU. Change it with [`Self::set_quality`].
     pub quality: Quality,
+    /// Seconds and frames of the running speed test. `None` when the quality is settled.
+    trial: Option<(f32, f32)>,
     /// How often lightning strikes, `0.0..=1.0`. 0 is never.
     pub lightning: f32,
     /// Whether lightning is a slow, dim pulse in place of a flicker.
@@ -197,6 +212,7 @@ impl App {
             } else {
                 Quality::Best
             },
+            trial: Some((0.0, 0.0)),
             lightning: cloud.lightning,
             soft_flashes: false,
             consent: Consent::Unasked,
@@ -233,6 +249,31 @@ impl App {
     /// The message to show, if any.
     pub fn toast(&self) -> Option<&str> {
         self.toast.as_ref().map(|(text, _)| text.as_str())
+    }
+
+    /// Chooses the quality. The speed test does not change it any more.
+    pub fn set_quality(&mut self, quality: Quality) {
+        self.quality = quality;
+        self.trial = None;
+    }
+
+    /// Lowers the quality until the GPU keeps up. `dt` is the time of the last frame in seconds.
+    fn try_speed(&mut self, dt: f32) {
+        let Some((seconds, frames)) = self.trial else {
+            return;
+        };
+        let (seconds, frames) = (seconds + dt, frames + 1.0);
+        if seconds < TRIAL_SECONDS {
+            self.trial = Some((seconds, frames));
+            return;
+        }
+
+        let lower = self
+            .quality
+            .lower()
+            .filter(|_| seconds / frames > SLOW_FRAME);
+        self.trial = lower.map(|_| (0.0, 0.0));
+        self.quality = lower.unwrap_or(self.quality);
     }
 
     /// Shows a short message.
@@ -399,6 +440,7 @@ impl App {
 
     /// Advances all animations by `dt` seconds.
     pub fn update(&mut self, dt: f32) {
+        self.try_speed(dt);
         self.view = self.camera.update(dt);
         if self.playing {
             self.wind += self.wind_speed * dt;
@@ -545,6 +587,26 @@ mod tests {
         app.answer_warning(Some(false));
         assert!(run(&mut app) > 0.5);
         assert_ne!(app.thunder, []);
+    }
+
+    /// A slow GPU gets less work, a fast one keeps its quality, and the user has the last word.
+    #[test]
+    fn the_quality_follows_the_speed() {
+        let run = |app: &mut App, dt| (0..1000).for_each(|_| app.update(dt));
+
+        let mut app = App::new();
+        run(&mut app, 0.016);
+        run(&mut app, 0.2);
+        assert_eq!(app.quality, Quality::Best);
+
+        let mut app = App::new();
+        run(&mut app, 0.2);
+        assert_eq!(app.quality, Quality::Fast);
+
+        let mut app = App::new();
+        app.set_quality(Quality::Best);
+        run(&mut app, 0.2);
+        assert_eq!(app.quality, Quality::Best);
     }
 
     /// A morph must arrive exactly, or the volumes would bake forever.

@@ -5,14 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Grow a cloud from 225 spheres, live in your browser." />
     <title>Clouds</title>
-    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <link data-trunk rel="rust" data-wasm-opt="z" data-initializer="start.js" />
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #0b111b; }
       /* touch-action: the app handles drags and pinches, not the browser. */
-      canvas { display: block; width: 100vw; height: 100dvh; outline: none; touch-action: none; }
+      canvas { display: block; position: relative; width: 100vw; height: 100dvh; outline: none; touch-action: none; }
+      canvas[hidden] { display: none; }
+      /* Below the canvas: the first picture covers it. */
+      #message { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1rem; margin: 0; padding: 2rem; color: #eef1f7; font: 1rem/1.5 system-ui, sans-serif; text-align: center; }
+      #message button { padding: 0.6rem 1.2rem; font: inherit; }
     </style>
   </head>
   <body>
+    <p id="message" role="status">Loading…</p>
+    <noscript>This page needs JavaScript.</noscript>
     <canvas id="clouds" tabindex="0" aria-label="A cloud that you can turn, light and shape"></canvas>
   </body>
 </html>

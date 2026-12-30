@@ -119,7 +119,7 @@ pub fn tune(ui: &mut Ui, app: &mut App) {
     ui.horizontal(|ui| {
         let items = Quality::ALL.map(|(quality, name)| (quality, "", name, ""));
         if let Some(quality) = widgets::segments(ui, &items, app.quality) {
-            app.quality = quality;
+            app.set_quality(quality);
         }
     });
 }
