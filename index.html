@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Grow a cloud from 225 spheres, live in your browser." />
+    <title>Clouds</title>
+    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #0b111b; }
+      /* touch-action: the app handles drags and pinches, not the browser. */
+      canvas { display: block; width: 100vw; height: 100dvh; outline: none; touch-action: none; }
+    </style>
+  </head>
+  <body>
+    <canvas id="clouds" tabindex="0" aria-label="A cloud that you can turn, light and shape"></canvas>
+  </body>
+</html>

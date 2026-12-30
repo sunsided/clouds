@@ -1,0 +1,8 @@
+[build]
+target = "index.html"
+dist = "dist"
+# Relative URLs, so that the build works below any path, such as on GitHub Pages.
+public_url = "./"
+
+[serve]
+port = 8080
