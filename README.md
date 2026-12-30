@@ -4,6 +4,15 @@ A procedural cloud generator on top of [game-toolkit](https://github.com/sunside
 It places 225 spheres, melts them into a distance field, roughens that with layered noise, and
 ray-marches sunlight through the result.
 
+**[Try it in the browser](https://sunsided.github.io/clouds/)**
+
+![A cumulus cloud at golden hour](docs/golden-hour.jpg)
+
+| | |
+|---|---|
+| ![A supercell with lightning to the ground](docs/supercell.jpg) | ![A squall line with a red sprite above it](docs/sprite.jpg) |
+| ![The cloud presets in front of a congestus at sunset](docs/presets.jpg) | ![The distance field that the spheres melt into](docs/distance-field.jpg) |
+
 ```sh
 task run PROFILE=release   # desktop
 task web PROFILE=release   # browser, http://localhost:8080
