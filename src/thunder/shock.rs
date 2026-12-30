@@ -9,6 +9,7 @@ use std::f32::consts::TAU;
 use game_toolkit::prelude::Rng;
 
 use super::RATE_F32;
+use crate::cloud::between;
 use crate::storm::Kind;
 
 /// Metres that sound travels in a second.
@@ -256,11 +257,6 @@ impl Walk {
 /// The length of a vector.
 fn length([x, y, z]: [f32; 3]) -> f32 {
     x.hypot(y).hypot(z)
-}
-
-/// A random number in `low..high`.
-fn between(rng: &mut Rng, low: f32, high: f32) -> f32 {
-    low + (high - low) * rng.next_f32()
 }
 
 /// A sample index as a float.

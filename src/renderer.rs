@@ -23,9 +23,7 @@ use crate::storm::{Flash, MAX_SEGMENTS, MAX_STRIKES, Segment};
 
 mod gpu;
 
-use gpu::{
-    Pipelines, Targets, Volume, begin, bind, fill, instance_buffer, sampler, shader, uniform_buffer,
-};
+use gpu::{Pipelines, Targets, Volume, begin, bind, buffer, fill, sampler, shader};
 
 /// Voxels of the shape and field volumes: 2.9 million cubes.
 pub const VOLUME: [u32; 3] = [240, 112, 108];
@@ -172,13 +170,24 @@ impl Renderer {
     pub fn new(gfx: &Graphics) -> Self {
         let device = gfx.device();
         let module = shader(device);
-        let globals = uniform_buffer(device, "globals", size_of::<Globals>());
-        let spheres = uniform_buffer(
+        let globals = buffer(
+            device,
+            "globals",
+            size_of::<Globals>(),
+            wgpu::BufferUsages::UNIFORM,
+        );
+        let spheres = buffer(
             device,
             "spheres",
             usize::from(SPHERE_COUNT) * size_of::<Sphere>(),
+            wgpu::BufferUsages::UNIFORM,
         );
-        let bolts = instance_buffer(device, "bolts", MAX_SEGMENTS * size_of::<Segment>());
+        let bolts = buffer(
+            device,
+            "bolts",
+            MAX_SEGMENTS * size_of::<Segment>(),
+            wgpu::BufferUsages::VERTEX,
+        );
         let clamped = sampler(device, wgpu::AddressMode::ClampToEdge);
         let tiled = sampler(device, wgpu::AddressMode::Repeat);
 

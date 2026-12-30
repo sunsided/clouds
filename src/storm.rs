@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use game_toolkit::prelude::Rng;
 
-use crate::cloud::{BASE_Y, Sphere};
+use crate::cloud::{BASE_Y, Sphere, between};
 
 /// The most pieces of one bolt.
 const MAX_PIECES: usize = 480;
@@ -613,11 +613,6 @@ fn pick(spheres: &[Sphere], layer: f32, rng: &mut Rng) -> Sphere {
     }
 
     sphere
-}
-
-/// A random number in `low..high`.
-fn between(rng: &mut Rng, low: f32, high: f32) -> f32 {
-    low + (high - low) * rng.next_f32()
 }
 
 /// The distance between two points.

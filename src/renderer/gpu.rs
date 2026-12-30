@@ -340,12 +340,17 @@ fn source() -> String {
     )
 }
 
-/// A uniform buffer of `size` bytes.
-pub(super) fn uniform_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
+/// A buffer of `size` bytes that the CPU writes.
+pub(super) fn buffer(
+    device: &wgpu::Device,
+    label: &str,
+    size: usize,
+    usage: wgpu::BufferUsages,
+) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
         size: size as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        usage: usage | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
 }
@@ -380,16 +385,6 @@ pub(super) fn bind(
         label: None,
         layout: &pipeline.get_bind_group_layout(0),
         entries: &entries,
-    })
-}
-
-/// A buffer for the pieces of the bolts, one for each instance.
-pub(super) fn instance_buffer(device: &wgpu::Device, label: &str, size: usize) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some(label),
-        size: size as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
     })
 }
 

@@ -48,10 +48,8 @@ struct Sphere {
 const PI: f32 = 3.14159265;
 
 const MODE_CLOUD: i32 = 0;
-const MODE_SPHERES: i32 = 1;
 const MODE_SURFACE: i32 = 2;
 const MODE_SECTION: i32 = 3;
-const MODE_DOTS: i32 = 4;
 const MODE_DENSITY: i32 = 5;
 
 const ORANGE: vec3f = vec3f(1.0, 0.52, 0.19);

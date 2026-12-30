@@ -220,7 +220,7 @@ pub fn spheres(shape: &Shape) -> Vec<Sphere> {
 }
 
 /// A random number in `low..high`.
-fn between(rng: &mut Rng, low: f32, high: f32) -> f32 {
+pub fn between(rng: &mut Rng, low: f32, high: f32) -> f32 {
     low + (high - low) * rng.next_f32()
 }
 
