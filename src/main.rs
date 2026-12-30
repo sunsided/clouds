@@ -250,5 +250,9 @@ fn main() -> Result<()> {
         .with_web_css_size(true)
         // Everything is inside the binary.
         .with_web_preload(Vec::new());
+    // WebGL2 looks the same here. In a wide Chrome window on a virtual display it was a little
+    // faster than WebGPU: 18 frames per second to 14.
+    #[cfg(target_arch = "wasm32")]
+    let config = config.with_backends(game_toolkit::prelude::wgpu::Backends::GL);
     run::<Clouds>(config)
 }
