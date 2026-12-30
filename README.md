@@ -1,5 +1,7 @@
 # Clouds
 
+[![Built with game-toolkit](https://img.shields.io/badge/built%20with-game--toolkit-ffb85c)](https://game-toolkit.dev/)
+
 A procedural cloud generator on top of [game-toolkit](https://github.com/sunsided/game-toolkit).
 It places 225 spheres, melts them into a distance field, roughens that with layered noise, and
 ray-marches sunlight through the result.
